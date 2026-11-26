@@ -23,14 +23,27 @@ test('programmes, terms and subjects are readable by all, changed only by admins
   assert.deepEqual(d.programmes.map((p) => [p.code, p.semesters]).sort(), [['B.Tech', 8], ['BCA', 6], ['MBA', 4], ['MCA', 4]]);
   assert.ok(d.subjects.length > 50 && d.terms.length === 1);
   assert.equal((await put(cse, 'programmes', { upsert: [{ id: 'px', code: 'X', name: 'X', semesters: 4 }] })).status, 403);
-  assert.equal((await put(cse, 'subjects', { upsert: [{ id: 'sx', code: 'X1', name: 'X', programmeId: 'p_btech', deptId: 'd_cse', semester: 1 }] })).status, 403);
+  assert.equal((await put(cse, 'subjects', { upsert: [{ id: 'sx', code: 'X1', name: 'X', programmeId: 'p_btech' }] })).status, 403);
   assert.equal((await put(cse, 'terms', { remove: ['t_2627o'] })).status, 403);
   assert.equal((await put(admin, 'programmes', { upsert: [{ id: 'px', code: 'MCA2', name: 'Test', semesters: 4 }] })).status, 200);
 });
 
-test('a subject cannot sit beyond its programme length; a term cannot overlap', async () => {
-  assert.equal((await put(admin, 'subjects', { upsert: [{ id: 'sx', code: 'MBA901', name: 'Too far', programmeId: 'p_mba', deptId: 'd_mba', semester: 5 }] })).status, 400);
-  assert.equal((await put(admin, 'subjects', { upsert: [{ id: 'sx', code: 'MBA499', name: 'OK', programmeId: 'p_mba', deptId: 'd_mba', semester: 4 }] })).status, 200);
+test('a subject maps to many departments and semesters, within its programme', async () => {
+  const sbj = { id: 'sx', code: 'MBA499', name: 'Shared', programmeId: 'p_mba', type: 'Theory', units: 4 };
+  assert.equal((await put(admin, 'subjects', { upsert: [sbj] })).status, 200);
+  assert.equal((await put(admin, 'smaps', { upsert: [{ id: 'mx1', subjectId: 'sx', deptId: 'd_mba', semester: 5 }] })).status, 400);
+  assert.equal((await put(admin, 'smaps', { upsert: [{ id: 'mx2', subjectId: 'sx', deptId: 'd_cse', semester: 2 }] })).status, 400);
+  assert.equal((await put(cse, 'smaps', { upsert: [{ id: 'mx3', subjectId: 'sx', deptId: 'd_mba', semester: 2 }] })).status, 403);
+  assert.equal((await put(admin, 'smaps', { upsert: [{ id: 'mx4', subjectId: 'sx', deptId: 'd_mba', semester: 2 }, { id: 'mx5', subjectId: 'sx', deptId: 'd_mba', semester: 3 }, { id: 'mx6', subjectId: 'sx', deptId: null, semester: 4 }] })).status, 200);
+  assert.equal((await put(admin, 'smaps', { upsert: [{ id: 'mx7', subjectId: 'sx', deptId: 'd_mba', semester: 2 }] })).status, 409);
+  const d = await data(admin);
+  assert.equal(d.smaps.filter((m) => m.subjectId === 'sx').length, 3);
+  assert.ok(d.smaps.filter((m) => m.subjectId === 'sb' + 0).length >= 1);
+  const maths = d.subjects.find((x) => x.code === 'BT-MA1');
+  assert.ok(d.smaps.filter((m) => m.subjectId === maths.id).length >= 6, 'the shared maths subject is mapped to several departments');
+});
+
+test('a term cannot overlap another', async () => {
   const t = (await data(admin)).terms[0];
   assert.equal((await put(admin, 'terms', { upsert: [{ id: 'tn', session: '2026-27', kind: 'even', startDate: t.startDate, endDate: t.endDate }] })).status, 409);
   assert.equal((await put(admin, 'terms', { upsert: [{ id: 'tn', session: '2026-27', kind: 'even', startDate: '2027-02-01', endDate: '2027-06-01' }] })).status, 200);
@@ -45,8 +58,9 @@ test('syllabus: heads enter their own sections, units capped, other roles blocke
   const d = await data(cse);
   const cls = d.classes.find((c) => c.deptId === 'd_cse' && c.year === 2 && c.section === 'A');
   const sem = 2 * cls.year - 1;
-  const sub = d.subjects.find((s) => s.deptId === 'd_cse' && s.semester === sem);
-  const other = d.subjects.find((s) => s.deptId === 'd_ece' && s.semester === sem);
+  const forDept = (dept) => d.subjects.find((s) => d.smaps.some((m) => m.subjectId === s.id && m.deptId === dept && m.semester === sem));
+  const sub = forDept('d_cse');
+  const other = forDept('d_ece');
   const ecls = d.classes.find((c) => c.deptId === 'd_ece');
   // the current fortnight (Monday on or before today, in India time)
   const t = new Date(Date.now() + 5.5 * 3600e3), wd = t.getUTCDay();
@@ -91,4 +105,17 @@ test('lab groups: groups run parallel lab periods, but not alongside a whole-sec
   assert.equal((await put(admin, 'tt', { upsert: [row('lg4', venue3.id, 'nope')] })).status, 400);
   assert.equal((await put(admin, 'cgroups', { remove: [g[0].id] })).status, 409);
   assert.equal((await put(cse, 'cgroups', { upsert: [{ id: 'gx', classId: cls.id, name: 'G3', strength: 10 }] })).status, 403);
+});
+
+test('lab groups: a group class can be released (class change) and a section delete frees its groups', async () => {
+  const d = await data(admin);
+  const row = d.tt.find((t) => t.groupId);
+  assert.ok(row, 'group class from the previous test exists');
+  const mon = new Date(Date.now() + 30 * 864e5);
+  while (mon.getUTCDay() !== row.day + 1) mon.setUTCDate(mon.getUTCDate() + 1);
+  const date = mon.toISOString().slice(0, 10);
+  const rr = await put(admin, 'releases', { upsert: [{ id: 'rlg1', ttId: row.id, date, reason: 'Industrial visit', note: '', by: 'x' }] }); assert.equal(rr.status, 200, JSON.stringify(rr.body));
+  const after = (await data(admin)).releases.find((r) => r.id === 'rlg1');
+  assert.equal(after.ttId, row.id);
+  assert.equal((await put(admin, 'cgroups', { remove: [row.groupId] })).status, 409);
 });

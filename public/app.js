@@ -17,7 +17,8 @@ var toMin=function(t){var p=t.split(':');return +p[0]*60+ +p[1]};
 var uid=function(p){return p+Math.random().toString(36).slice(2,8)};
 
 /* ---------- state ---------- */
-var KEYS=['programmes','depts','classes','cgroups','slots','buildings','floors','resources','users','tt','releases','events','vreqs','loads','holidays','wplans','unlocks','terms','subjects','syllabus','sunlocks'];
+var APP_BUILD='26 Nov 2026 a';
+var KEYS=['programmes','depts','classes','cgroups','slots','buildings','floors','resources','users','tt','releases','events','vreqs','loads','holidays','wplans','unlocks','terms','subjects','smaps','syllabus','sunlocks'];
 var LOAD_KINDS=['Academic','Training'];
 function emptyState(){var o={};KEYS.forEach(function(k){o[k]=[]});return o}
 var S=emptyState();
@@ -1156,14 +1157,18 @@ function modalHTML(){
     case 'term':title=(v.id?'Edit':'Add')+' term';
       extra='<p class="ctx">Odd terms run semesters 1, 3, 5, 7 and even terms 2, 4, 6, 8. Fortnights are counted from the Monday of the start date.</p>';
       body='<div class="frow">'+fld('Session',tin('session',v.session,'required maxlength="7" placeholder="2026-27" autocomplete="off"'))+fld('Term',sel('kind',[['odd','Odd semesters'],['even','Even semesters']],v.kind||'odd'))+'</div><div class="frow">'+fld('Starts',tin('startDate',v.startDate||today,'type="date" required'))+fld('Ends',tin('endDate',v.endDate||addD(today,125),'type="date" required'))+'</div>';break;
-    case 'subj':title=(v.id?'Edit':'Add')+' subject';
+    case 'subj':{var sp=progById(v.programmeId)||S.programmes[0]||{id:'',code:'',semesters:8},maps=v.maps&&v.maps.length?v.maps:[{deptId:'',semester:''}],dOpts=[['','Choose department'],['common','Common to all departments']].concat(progDepts(sp.id).map(function(d){return [d.id,d.code+' – '+d.name]})),smOpts=[['','Semester']];
+      for(var q1=1;q1<=sp.semesters;q1++)smOpts.push([q1,'Semester '+q1]);
+      title=(v.id?'Edit':'Add')+' subject';
+      extra='<p class="ctx">A subject is entered once and can be taught in several departments and semesters. Add a row for each place it is taught.</p>';
       body='<div class="frow">'+fld('Code',tin('code',v.code,'required maxlength="24" autocomplete="off"'))+fld('Type',sel('type',[['Theory','Theory'],['Lab','Lab'],['Training','Training']],v.type||'Theory'))+'</div>'+fld('Subject name',tin('name',v.name,'required maxlength="160" autocomplete="off"'))+
-        '<div class="frow">'+fld('Programme',sel('programmeId',S.programmes.map(function(p){return [p.id,p.code]}),v.programmeId||(S.programmes[0]||{}).id))+fld('Department',sel('deptId',[['common','Common to all departments']].concat(S.depts.map(function(d){return [d.id,d.code+' – '+d.name]})),v.deptId||'common'))+'</div>'+
-        '<div class="frow">'+fld('Semester',tin('semester',v.semester||'','type="number" min="1" max="12" required'))+fld('Units / modules',tin('units',v.units||5,'type="number" min="1" max="30" required'))+'</div>';break;
-    case 'subimp':title='Import subjects';
-      extra='<p class="ctx">One subject per line: <b>code, name, semester, type, units</b>. Semester, type and units are optional (they default to the semester below, Theory and 5). Paste from a spreadsheet or type commas. Existing codes are skipped.</p>';
-      body='<div class="frow">'+fld('Programme',sel('programmeId',S.programmes.map(function(p){return [p.id,p.code]}),v.programmeId||(S.programmes[0]||{}).id))+fld('Department',sel('deptId',[['common','Common to all departments']].concat(S.depts.map(function(d){return [d.id,d.code+' – '+d.name]})),v.deptId||'common'))+'</div>'+fld('Default semester',tin('semester',v.semester||'','type="number" min="1" max="12" placeholder="Used when a line has none"'))+
-        fld('Subjects','<textarea id="f-text" name="text" rows="9" placeholder="CS301, Data Structures, 3, Theory, 5&#10;CS302, Data Structures Lab, 3, Lab, 6">'+esc(v.text||'')+'</textarea>');break;
+        '<div class="frow">'+fld('Programme',sel('programmeId',S.programmes.map(function(p){return [p.id,p.code]}),sp.id).replace('<select ','<select data-mre="1" '))+fld('Units / modules',tin('units',v.units||5,'type="number" min="1" max="30" required'))+'</div>'+
+        '<div class="maps"><div class="mapshead"><b>Taught in</b><span class="note">Departments of '+esc(sp.code)+' only</span></div>'+maps.map(function(m,i){return '<div class="maprow">'+sel('md'+i,dOpts,m.deptId||'').replace('<select ','<select aria-label="Department" ')+sel('ms'+i,smOpts,m.semester||'').replace('<select ','<select aria-label="Semester" ')+'<button type="button" class="btn sm" data-act="mapdel" data-i="'+i+'" aria-label="Remove this row">×</button></div>'}).join('')+
+        '<div class="mapbtns"><button type="button" class="btn sm" data-act="mapadd">+ Add row</button><button type="button" class="btn sm" data-act="mapall">Same semester in all '+esc(sp.code)+' departments</button></div></div>';break}
+    case 'subimp':{var ip=progById(v.programmeId)||S.programmes[0]||{id:'',code:''};title='Import subjects';
+      extra='<p class="ctx">One subject per line: <b>code, name, semester, type, units</b>. A subject taught in several semesters can list them like <b>1/2</b>. Type and units are optional (Theory and 5). A code that already exists is not duplicated: it is just mapped to the new department and semester.</p>';
+      body='<div class="frow">'+fld('Programme',sel('programmeId',S.programmes.map(function(p){return [p.id,p.code]}),ip.id).replace('<select ','<select data-mre="1" '))+fld('Map to',sel('deptId',[['all','All departments of '+ip.code],['common','Common to all departments']].concat(progDepts(ip.id).map(function(d){return [d.id,d.code+' – '+d.name]})),v.deptId||'all'))+'</div>'+fld('Default semester',tin('semester',v.semester||'','type="number" min="1" max="12" placeholder="Used when a line has none"'))+
+        fld('Subjects','<textarea id="f-text" name="text" rows="9" placeholder="CS301, Data Structures, 3, Theory, 5&#10;MA101, Engineering Mathematics, 1/2, Theory, 6">'+esc(v.text||'')+'</textarea>');break}
     case 'syunlock':{var uc=classById(v.classId);title='Unlock fortnight';extra='<p class="ctx">'+esc(uc?classLabel(uc.id):'')+' · '+esc(fnLabel(curTerm(),v.fn))+'</p><p class="note" style="margin:0">The head can update the figures until the date you choose. After that the fortnight locks again by itself.</p>';body=fld('Unlocked until',tin('until',v.until,'type="date" required'))+fld('Reason (optional)',tin('note',v.note,'autocomplete="off" placeholder="Late entry, corrected figures"'));break}
     case 'load':title=(v.id?'Edit':'Add')+' load type';
       body=fld('Name',tin('name',v.name,'required maxlength="60" placeholder="Theory lectures"'))+fld('Kind',sel('kind',LOAD_KINDS.map(function(k){return [k,k]}),v.kind||'Academic'));break;
@@ -1233,9 +1238,12 @@ function render(){
     '<div class="who"><span id="sync" class="syncwrap"></span><span class="me" title="'+esc(u.email)+'"><b>'+esc(u.name)+'</b> · '+ROLE[u.role]+'</span><button class="btn sm" data-act="logout">Sign out</button><button class="btn sm" data-act="logoutall" title="Sign out on every device where you are signed in">Sign out everywhere</button></div></div>'+
     '';
   var side=document.getElementById('side');side.innerHTML=navHTML(u.role);document.getElementById('shell').className='shell'+(ui.navDrawer?' drawer':'');
-  document.getElementById('main').innerHTML={dash:function(){return '<div class="head"><div><h2>Available venues</h2><p>See which venues are free on a day and time.</p></div></div>'+vDashAvail()},overview:vOverview,avail:vAvail,events:vEvents,venues:vVenues,inbox:vInbox,audit:vAudit,track:vTrack,syl:vSyl,timetable:vTimetable,classes:vClasses,changes:vChanges,masters:vMasters}[ui.tab]();
+  var viewFn={dash:function(){return '<div class="head"><div><h2>Available venues</h2><p>See which venues are free on a day and time.</p></div></div>'+vDashAvail()},overview:vOverview,avail:vAvail,events:vEvents,venues:vVenues,inbox:vInbox,audit:vAudit,track:vTrack,syl:vSyl,timetable:vTimetable,classes:vClasses,changes:vChanges,masters:vMasters}[ui.tab];
+  var viewHtml;
+  try{viewHtml=viewFn()}catch(err){viewHtml='<div class="panel" role="alert"><h3>This screen could not be shown</h3><p class="note">'+esc(String(err&&err.message||err))+'</p><p class="note">Press Ctrl+F5 to reload. If it keeps happening, send this message to the administrator.</p></div>';if(window.console)console.error(err)}
+  document.getElementById('main').innerHTML=viewHtml;
   document.getElementById('modalRoot').innerHTML=modalHTML();
-  document.getElementById('foot').innerHTML='<span>Signed in as '+esc(u.email||u.name)+'</span>';
+  document.getElementById('foot').innerHTML='<span>Signed in as '+esc(u.email||u.name)+' · version '+APP_BUILD+'</span>';
   updateSync();
   window.scrollTo(0,y);
   if(ui.modal&&!ui.modal.focused){var f=document.querySelector('.modal input,.modal select');if(f)f.focus();ui.modal.focused=true}
@@ -1244,6 +1252,13 @@ function render(){
 /* ---------- actions ---------- */
 var tmr;
 function toast(msg,bad){var t=document.getElementById('toast');t.textContent=msg;t.className='toast show'+(bad?' bad':'');clearTimeout(tmr);tmr=setTimeout(function(){t.className='toast'},3800)}
+function syncModal(){
+  var m=ui.modal,fm=document.querySelector('form.modal');if(!m||!fm)return null;
+  var fd={};new FormData(fm).forEach(function(val,key){fd[key]=val});
+  var v=Object.assign({},m.vals);Object.keys(fd).forEach(function(k){if(!/^(md|ms)\d+$/.test(k))v[k]=fd[k]});
+  if(m.type==='subj'){var maps=[];for(var i=0;('md'+i) in fd;i++)maps.push({deptId:fd['md'+i],semester:fd['ms'+i]});v.maps=maps}
+  m.vals=v;m.err='';m.focused=true;return v;
+}
 function open(type,vals){ui.modal={type:type,vals:vals||{},err:''};ui.confirm=null;render()}
 function fail(msg,fd){ui.modal.vals=Object.assign({},ui.modal.vals,fd);ui.modal.err=msg;ui.modal.focused=true;render();var e=document.querySelector('.modal .err');if(e)e.scrollIntoView({block:'nearest'})}
 function done(msg){ui.modal=null;save();render();toast(msg)}
@@ -1316,20 +1331,32 @@ function submitForm(type,d){
     return done('Term saved.');
   }
   if(type==='subj'){
-    v.code=(v.code||'').trim();v.name=(v.name||'').trim();var sem=parseInt(v.semester,10),un=parseInt(v.units,10),spg=progById(v.programmeId),sdid=v.deptId==='common'?null:v.deptId;
+    v.code=(v.code||'').trim();v.name=(v.name||'').trim();var un=parseInt(v.units,10),spg=progById(v.programmeId),rows=[],seen={};
     if(!v.code||!v.name)return fail('Enter a code and a name.',d);
     if(!spg)return fail('Choose a programme.',d);
-    if(!(sem>=1&&sem<=spg.semesters))return fail(spg.code+' has semesters 1 to '+spg.semesters+'.',d);
     if(!(un>=1&&un<=30))return fail('Units must be from 1 to 30.',d);
-    if(S.subjects.some(function(x){return x.id!==v.id&&x.programmeId===spg.id&&(x.deptId||null)===sdid&&x.code.toLowerCase()===v.code.toLowerCase()}))return fail('That code already exists for this programme and department.',d);
-    if(v.id){o=S.subjects.filter(function(x){return x.id===v.id})[0];o.code=v.code;o.name=v.name;o.programmeId=spg.id;o.deptId=sdid;o.semester=sem;o.type=v.type;o.units=un}else S.subjects.push({id:uid('sb'),code:v.code,name:v.name,programmeId:spg.id,deptId:sdid,semester:sem,type:v.type,units:un});
-    return done('Subject saved.');
+    var raw=[];for(var ri=0;('md'+ri) in v;ri++)raw.push({deptId:v['md'+ri],semester:v['ms'+ri]});d.maps=raw;
+    for(var mi=0;('md'+mi) in v;mi++){
+      var md=v['md'+mi],ms=parseInt(v['ms'+mi],10);
+      if(!md&&!v['ms'+mi])continue;
+      if(!md||!ms)return fail('Row '+(mi+1)+': choose both a department and a semester, or remove the row.',d);
+      if(ms<1||ms>spg.semesters)return fail(spg.code+' has semesters 1 to '+spg.semesters+'.',d);
+      if(md!=='common'&&!progDepts(spg.id).some(function(x){return x.id===md}))return fail('Row '+(mi+1)+': that department is not in '+spg.code+'.',d);
+      var kk=md+'|'+ms;if(!seen[kk]){seen[kk]=1;rows.push({deptId:md==='common'?null:md,semester:ms})}
+    }
+    if(!rows.length)return fail('Add at least one department and semester where this subject is taught.',d);
+    if(S.subjects.some(function(x){return x.id!==v.id&&x.programmeId===spg.id&&x.code.toLowerCase()===v.code.toLowerCase()}))return fail('That code already exists for '+spg.code+'. Edit that subject and add a row instead.',d);
+    var sb;if(v.id){sb=S.subjects.filter(function(x){return x.id===v.id})[0];sb.code=v.code;sb.name=v.name;sb.programmeId=spg.id;sb.type=v.type;sb.units=un}else{sb={id:uid('sb'),code:v.code,name:v.name,programmeId:spg.id,type:v.type,units:un};S.subjects.push(sb)}
+    var old=subjMaps(sb.id),keep={};
+    rows.forEach(function(r){var m=old.filter(function(o){return (o.deptId||null)===r.deptId&&o.semester===r.semester})[0];if(m)keep[m.id]=1;else S.smaps.push({id:uid('sm'),subjectId:sb.id,deptId:r.deptId,semester:r.semester})});
+    S.smaps=S.smaps.filter(function(m){return m.subjectId!==sb.id||keep[m.id]||old.every(function(o){return o.id!==m.id})});
+    return done('Subject saved with '+rows.length+' mapping'+(rows.length===1?'':'s')+'.');
   }
   if(type==='subimp'){
     var im=importSubjects(v);if(im.err)return fail(im.err,d);
-    if(!im.add.length)return fail('Nothing to add. '+(im.skipped?'Those codes already exist.':''),d);
-    im.add.forEach(function(x){S.subjects.push(x)});
-    return done(im.add.length+' subject'+(im.add.length===1?'':'s')+' added'+(im.skipped?', '+im.skipped+' skipped as they already exist':'')+'.');
+    if(!im.newSubs.length&&!im.newMaps.length)return fail('Nothing to add. Everything in the list is already mapped.',d);
+    im.newSubs.forEach(function(x){S.subjects.push(x)});im.newMaps.forEach(function(x){S.smaps.push(x)});
+    return done(im.newSubs.length+' new subject'+(im.newSubs.length===1?'':'s')+', '+im.newMaps.length+' mapping'+(im.newMaps.length===1?'':'s')+' added'+(im.had?'; '+im.had+' were already mapped':'')+'.');
   }
   if(type==='syunlock'){
     if(!v.until||v.until<today)return fail('Choose today or a later date.',d);
@@ -1526,7 +1553,10 @@ function progById(id){return S.programmes.filter(function(p){return p.id===id})[
 function progOf(deptId){var d=deptById(deptId);return d?progById(d.programmeId):null}
 function progYears(p){return p?Math.ceil(p.semesters/2):6}
 function semOf(c,term){term=term||curTerm();if(!term)return null;var p=progOf(c.deptId),s=term.kind==='odd'?2*c.year-1:2*c.year;return p&&s<=p.semesters?s:null}
-function subjectsFor(c,sem){var d=deptById(c.deptId);if(!d||!sem||!d.programmeId)return [];return S.subjects.filter(function(s){return s.programmeId===d.programmeId&&s.semester===sem&&(!s.deptId||s.deptId===d.id)}).sort(function(a,b){return a.code.localeCompare(b.code)})}
+function subjectsFor(c,sem){var d=deptById(c.deptId);if(!d||!sem||!d.programmeId)return [];var ids={};S.smaps.forEach(function(m){if(m.semester===sem&&(!m.deptId||m.deptId===d.id))ids[m.subjectId]=1});return S.subjects.filter(function(x){return ids[x.id]&&x.programmeId===d.programmeId}).sort(function(a,b){return a.code.localeCompare(b.code)})}
+function subjMaps(id){return S.smaps.filter(function(m){return m.subjectId===id})}
+function progDepts(pid){return S.depts.filter(function(d){return d.programmeId===pid})}
+function mapText(id){var by={};subjMaps(id).forEach(function(m){(by[m.semester]||(by[m.semester]=[])).push(m.deptId?(deptById(m.deptId)||{code:'?'}).code:'Common')});var ks=Object.keys(by).map(Number).sort(function(a,b){return a-b});return ks.length?ks.map(function(k){return '<span class="mapchip"><b>Sem '+k+'</b> '+esc(by[k].sort().join(', '))+'</span>'}).join(' '):'<span class="muted">Not mapped yet</span>'}
 function dayDiff(a,b){return Math.round((Date.parse(b)-Date.parse(a))/864e5)}
 function fortnightsOf(t){var out=[],f=mondayOf(t.startDate);while(f<=t.endDate&&f<=today){out.push(f);f=addD(f,14)}return out}
 function fnNo(t,f){return dayDiff(mondayOf(t.startDate),f)/14+1}
@@ -1677,36 +1707,49 @@ function mTerm(){
   L.map(function(x){var k='term:'+x.id,st=termStatus(x);return '<tr><td><b>'+esc(x.session)+'</b></td><td>'+(x.kind==='odd'?'Odd':'Even')+'</td><td class="mono">'+(x.kind==='odd'?'1, 3, 5, 7':'2, 4, 6, 8')+'</td><td class="mono">'+fmtLong(x.startDate)+'</td><td class="mono">'+fmtLong(x.endDate)+'</td><td><span class="badge '+st[0]+'">'+st[1]+'</span></td><td class="act"><button class="btn sm" data-act="edit" data-t="term" data-id="'+x.id+'">Edit</button><button class="btn sm danger" data-act="del" data-k="'+k+'">'+(ui.confirm===k?'Confirm delete':'Delete')+'</button></td></tr>'}).join('')+'</tbody></table></div>';
 }
 function mSubj(){
-  var progs=S.programmes.map(function(p){return [p.id,p.code]}),dl=S.depts.map(function(d){return [d.id,d.code]}).concat([['common','Common to all']]);
-  var L=S.subjects.filter(function(s){return hit(mfv('subj','q'),[s.code,s.name])&&(!mfv('subj','prog')||s.programmeId===mfv('subj','prog'))&&(!mfv('subj','dept')||(mfv('subj','dept')==='common'?!s.deptId:s.deptId===mfv('subj','dept')))&&(!mfv('subj','sem')||String(s.semester)===mfv('subj','sem'))});
+  var pv=mfv('subj','prog'),dv=mfv('subj','dept'),sv=mfv('subj','sem');
+  if(dv&&dv!=='common'&&pv&&!progDepts(pv).some(function(d){return d.id===dv}))dv='';
+  var progs=S.programmes.map(function(p){return [p.id,p.code]}),dl=(pv?progDepts(pv):S.depts).map(function(d){return [d.id,d.code]}).concat([['common','Common to all']]);
+  var L=S.subjects.filter(function(x){
+    if(!hit(mfv('subj','q'),[x.code,x.name])||(pv&&x.programmeId!==pv))return false;
+    if(!dv&&!sv)return true;
+    return subjMaps(x.id).some(function(m){return (!dv||(dv==='common'?!m.deptId:m.deptId===dv))&&(!sv||String(m.semester)===sv)});
+  });
   var semOpts=[1,2,3,4,5,6,7,8].map(function(n){return [String(n),'Semester '+n]});
   var shown=L.slice(0,300);
   return mfBar('subj',[mfTxt('subj','Search','Code or name'),mfSel('subj','prog','Programme',progs),mfSel('subj','dept','Department',dl),mfSel('subj','sem','Semester',semOpts)],L.length,S.subjects.length)+
-  '<div class="scroll"><table class="tbl"><thead><tr><th>Code</th><th>Subject</th><th>Programme</th><th>Department</th><th>Sem</th><th>Year</th><th>Type</th><th>Units</th><th></th></tr></thead><tbody>'+
-  shown.map(function(s){var k='subj:'+s.id,p=progById(s.programmeId),d=s.deptId?deptById(s.deptId):null;return '<tr><td class="mono">'+esc(s.code)+'</td><td><b>'+esc(s.name)+'</b></td><td>'+esc(p?p.code:'')+'</td><td>'+(d?dtag(d.id):'<span class="badge b-wait">Common</span>')+'</td><td class="mono">'+s.semester+' <span class="note">'+(s.semester%2?'odd':'even')+'</span></td><td class="mono">'+Math.ceil(s.semester/2)+'</td><td>'+s.type+'</td><td class="mono">'+s.units+'</td><td class="act"><button class="btn sm" data-act="edit" data-t="subj" data-id="'+s.id+'">Edit</button><button class="btn sm danger" data-act="del" data-k="'+k+'">'+(ui.confirm===k?'Confirm delete':'Delete')+'</button></td></tr>'}).join('')+'</tbody></table></div>'+
+  '<div class="scroll"><table class="tbl"><thead><tr><th>Code</th><th>Subject</th><th>Programme</th><th>Taught in (semester and departments)</th><th>Type</th><th>Units</th><th></th></tr></thead><tbody>'+
+  shown.map(function(x){var k='subj:'+x.id,p=progById(x.programmeId);return '<tr><td class="mono">'+esc(x.code)+'</td><td><b>'+esc(x.name)+'</b></td><td>'+esc(p?p.code:'')+'</td><td>'+mapText(x.id)+'</td><td>'+x.type+'</td><td class="mono">'+x.units+'</td><td class="act"><button class="btn sm" data-act="edit" data-t="subj" data-id="'+x.id+'">Edit</button><button class="btn sm danger" data-act="del" data-k="'+k+'">'+(ui.confirm===k?'Confirm delete':'Delete')+'</button></td></tr>'}).join('')+'</tbody></table></div>'+
   (L.length>shown.length?'<p class="note">Showing the first '+shown.length+'. Use the filters to narrow the list.</p>':'')+(L.length?'':noMatch(S.subjects.length,'No subjects yet. Add them one at a time or paste a list with Import.'));
 }
 function subjCount(v){return S.syllabus.filter(function(r){return r.subjectId===v}).length}
 function importSubjects(v){
   var prog=progById(v.programmeId);if(!prog)return {err:'Choose a programme.'};
-  var dept=v.deptId==='common'?null:deptById(v.deptId);if(v.deptId!=='common'&&!dept)return {err:'Choose a department, or Common to all.'};
-  var defSem=parseInt(v.semester,10)||0,lines=String(v.text||'').split(/\r?\n/).map(function(l){return l.trim()}).filter(Boolean),add=[],skipped=0,seen={};
+  var targets=v.deptId==='all'?progDepts(prog.id).map(function(d){return d.id}):v.deptId==='common'?[null]:[v.deptId];
+  if(v.deptId==='all'&&!targets.length)return {err:'No department is linked to '+prog.code+' yet. Link departments to the programme first.'};
+  if(v.deptId!=='all'&&v.deptId!=='common'&&!progDepts(prog.id).some(function(d){return d.id===v.deptId}))return {err:'Choose a department of '+prog.code+', or Common to all.'};
+  var defSem=parseInt(v.semester,10)||0,lines=String(v.text||'').split(/\r?\n/).map(function(l){return l.trim()}).filter(Boolean),newSubs=[],newMaps=[],had=0,byCode={};
+  S.subjects.forEach(function(x){if(x.programmeId===prog.id)byCode[x.code.toLowerCase()]=x});
   if(!lines.length)return {err:'Paste at least one line.'};
   if(lines.length>500)return {err:'Import up to 500 lines at a time.'};
   for(var i=0;i<lines.length;i++){
     var p=lines[i].split(/\t|,/).map(function(x){return x.trim().replace(/^"|"$/g,'')});
     if(i===0&&/^code$/i.test(p[0]))continue;
-    var code=p[0],name=p[1],sem=parseInt(p[2],10)||defSem,type=(p[3]||'Theory'),units=parseInt(p[4],10)||5;
+    var code=p[0],name=p[1],type=p[3]||'Theory',units=parseInt(p[4],10)||5,sems=String(p[2]||'').split(/[\/;|]/).map(function(x){return parseInt(x,10)}).filter(function(x){return x>0});
+    if(!sems.length&&defSem)sems=[defSem];
     type=type.charAt(0).toUpperCase()+type.slice(1).toLowerCase();
     if(!code||!name)return {err:'Line '+(i+1)+': needs a code and a name (code, name, semester, type, units).'};
-    if(!sem||sem<1||sem>prog.semesters)return {err:'Line '+(i+1)+': semester must be from 1 to '+prog.semesters+' for '+prog.code+'.'};
+    if(!sems.length||sems.some(function(x){return x>prog.semesters}))return {err:'Line '+(i+1)+': semester must be from 1 to '+prog.semesters+' for '+prog.code+'.'};
     if(['Theory','Lab','Training'].indexOf(type)<0)return {err:'Line '+(i+1)+': type must be Theory, Lab or Training.'};
     if(units<1||units>30)return {err:'Line '+(i+1)+': units must be from 1 to 30.'};
-    var key=code.toLowerCase(),did=dept?dept.id:null;
-    if(seen[key]||S.subjects.some(function(s){return s.programmeId===prog.id&&(s.deptId||null)===did&&s.code.toLowerCase()===key})){skipped++;continue}
-    seen[key]=1;add.push({id:uid('sb'),code:code,name:name,programmeId:prog.id,deptId:did,semester:sem,type:type,units:units});
+    var key=code.toLowerCase(),sb=byCode[key];
+    if(!sb){sb={id:uid('sb'),code:code,name:name,programmeId:prog.id,type:type,units:units};byCode[key]=sb;newSubs.push(sb)}
+    sems.forEach(function(sem){targets.forEach(function(did){
+      var dup=S.smaps.concat(newMaps).some(function(m){return m.subjectId===sb.id&&(m.deptId||null)===did&&m.semester===sem});
+      if(dup)had++;else newMaps.push({id:uid('sm'),subjectId:sb.id,deptId:did,semester:sem});
+    })});
   }
-  return {add:add,skipped:skipped};
+  return {newSubs:newSubs,newMaps:newMaps,had:had};
 }
 
 /* lab groups: a section split into G1, G2... */
@@ -1728,7 +1771,7 @@ function tryDelete(k){
   if(kind==='dept'){
     n=S.resources.filter(function(r){return r.deptId===id}).length;var m=S.users.filter(function(x){return deptIdsOf(x).indexOf(id)>-1}).length,q=S.classes.filter(function(x){return x.deptId===id}).length;
     if(n||m||q)return toast('Move or delete its '+n+' venue(s), '+m+' user(s) and '+q+' year/section(s) first.',true);
-    S.depts=S.depts.filter(function(x){return x.id!==id});
+    S.smaps=S.smaps.filter(function(x){return x.deptId!==id});S.depts=S.depts.filter(function(x){return x.id!==id});
   } else if(kind==='grp'){
     n=S.tt.filter(function(t){return t.groupId===id}).length;
     if(n)return toast('This group has '+n+' timetable class(es). Remove or move them first.',true);
@@ -1770,7 +1813,7 @@ function tryDelete(k){
   } else if(kind==='term'){S.terms=S.terms.filter(function(x){return x.id!==id})
   } else if(kind==='subj'){
     n=subjCount(id);if(n)return toast('This subject has '+n+' syllabus update(s), so it cannot be deleted.',true);
-    S.subjects=S.subjects.filter(function(x){return x.id!==id});
+    S.smaps=S.smaps.filter(function(x){return x.subjectId!==id});S.subjects=S.subjects.filter(function(x){return x.id!==id});
   } else if(kind==='off'){S.holidays=S.holidays.filter(function(x){return x.id!==id})
   } else if(kind==='ev'){S.events=S.events.filter(function(x){return x.id!==id})}
   save();toast('Deleted.');
@@ -1808,7 +1851,7 @@ document.addEventListener('click',function(e){
     case 'avday':ui.avDate=d.n==='0'?today:addDays(ui.avDate,+d.n);break;
     case 'togglePast':ui.evShowPast=!ui.evShowPast;break;
     case 'add':open(d.t,{});return;
-    case 'edit':{var src={dept:S.depts,class:S.classes,slot:S.slots,resource:S.resources,user:S.users,building:S.buildings,floor:S.floors,load:S.loads,offday:S.holidays,prog:S.programmes,term:S.terms,subj:S.subjects}[d.t].filter(function(x){return x.id===d.id})[0];open(d.t,Object.assign({},src));return}
+    case 'edit':{var src={dept:S.depts,class:S.classes,slot:S.slots,resource:S.resources,user:S.users,building:S.buildings,floor:S.floors,load:S.loads,offday:S.holidays,prog:S.programmes,term:S.terms,subj:S.subjects}[d.t].filter(function(x){return x.id===d.id})[0],ev=Object.assign({},src);if(d.t==='subj')ev.maps=subjMaps(src.id).map(function(m){return {deptId:m.deptId||'common',semester:m.semester}});open(d.t,ev);return}
     case 'lunch':{var ldd=deptById(d.id);if(ldd)open('lunch',{id:ldd.id,lunch:(ldd.lunchSlots||[]).slice()});return}
     case 'addbreak':{var eb=S.slots.filter(function(x){return x.isBreak})[0];open('slot',eb?Object.assign({},eb):{label:'Lunch',start:'13:15',end:'14:00',isBreak:true});return}
     case 'fullday':{var fl=slotOpts();open('fullday',{resId:ui.ttMode==='week'?ui.ttRes:'',days:[ui.ttDay],from:fl.length?fl[0][0]:'',to:fl.length?fl[fl.length-1][0]:'',title:'',faculty:'',classId:ui.lastClass||''});return}
@@ -1833,6 +1876,13 @@ document.addEventListener('click',function(e){
     case 'trsave':{var terr=trApplyDrafts();if(terr){toast(terr,true);return}ui.trPending=ui.trDraft;ui.trDraft={};save();break}
     case 'trdiscard':ui.trDraft={};break;
     case 'trgo':ui.tab='track';ui.trView='plan';ui.trWeek=d.w;ui.trMonth=addD(d.w,4).slice(0,7);window.scrollTo(0,0);break;
+    case 'mapadd':{var mv0=syncModal();if(!mv0)return;var lastS=(mv0.maps.length&&mv0.maps[mv0.maps.length-1].semester)||'';mv0.maps.push({deptId:'',semester:lastS});render();return}
+    case 'mapdel':{var mv1=syncModal();if(!mv1)return;mv1.maps.splice(+d.i,1);render();return}
+    case 'mapall':{var mv2=syncModal();if(!mv2)return;var s0=0;mv2.maps.forEach(function(m){if(!s0&&m.semester)s0=+m.semester});
+      if(!s0){ui.modal.err='Choose a semester in the first row, then use this button to repeat it for every department.';render();return}
+      var have={};mv2.maps=mv2.maps.filter(function(m){return m.deptId||m.semester});mv2.maps.forEach(function(m){have[m.deptId+'|'+m.semester]=1});
+      progDepts(mv2.programmeId).forEach(function(dp){if(!have[dp.id+'|'+s0])mv2.maps.push({deptId:dp.id,semester:s0})});
+      mv2.maps=mv2.maps.filter(function(m){return m.deptId});render();return}
     case 'sysave':sySave();return;
     case 'sycsv':syCsv();return;
     case 'syunlock':open('syunlock',{classId:ui.syClass,fn:ui.syFn,until:addD(today,3),note:''});return;
@@ -1877,6 +1927,8 @@ document.addEventListener('change',function(e){
   }
   var lr=e.target.closest('[data-lendref]');
   if(lr&&ui.modal&&ui.modal.type==='lend'){var lfm=lr.closest('form'),lfd={};new FormData(lfm).forEach(function(val,key){lfd[key]=val});ui.modal.vals=Object.assign({},ui.modal.vals,lfd);ui.modal.err='';render();return}
+  var mre=e.target.closest('[data-mre]');
+  if(mre&&ui.modal){var before=ui.modal.vals.programmeId,nv=syncModal();if(nv){if(nv.programmeId!==before){var np=progById(nv.programmeId)||{semesters:12};if(nv.maps)nv.maps=nv.maps.map(function(m){var ok=!m.deptId||m.deptId==='common'||progDepts(nv.programmeId).some(function(dp){return dp.id===m.deptId});return {deptId:ok?m.deptId:'',semester:(+m.semester>np.semesters)?'':m.semester}});if(ui.modal.type==='subimp')nv.deptId='all'}render()}return}
   var mv=e.target.closest('[data-mv]');
   if(mv&&ui.modal){var fm=mv.closest('form'),fd={};new FormData(fm).forEach(function(val,key){fd[key]=val});fd.mvDay=+fd.mvDay;fd.moveTo=fd.moveTo||'';ui.modal.vals=Object.assign({},ui.modal.vals,fd);ui.modal.err='';ui.modal.focused=true;render();return}
   var tk=e.target.closest('[data-trk]');

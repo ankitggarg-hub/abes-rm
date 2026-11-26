@@ -264,12 +264,9 @@ CREATE TABLE IF NOT EXISTS subjects (
   code         text NOT NULL,
   name         text NOT NULL,
   programme_id text NOT NULL REFERENCES programmes(id) ON DELETE CASCADE,
-  dept_id      text REFERENCES departments(id) ON DELETE CASCADE,
-  semester     int  NOT NULL CHECK (semester BETWEEN 1 AND 12),
   type         text NOT NULL DEFAULT 'Theory' CHECK (type IN ('Theory','Lab','Training')),
   units        int  NOT NULL DEFAULT 5 CHECK (units BETWEEN 1 AND 30)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS subjects_code_unique ON subjects (programme_id, COALESCE(dept_id, ''), code);
 
 CREATE TABLE IF NOT EXISTS syllabus_progress (
   id              text PRIMARY KEY,
@@ -304,3 +301,35 @@ CREATE TABLE IF NOT EXISTS class_groups (
 ALTER TABLE timetable ADD COLUMN IF NOT EXISTS group_id text NOT NULL DEFAULT '';
 ALTER TABLE timetable DROP CONSTRAINT IF EXISTS timetable_class_unique;
 ALTER TABLE timetable ADD CONSTRAINT timetable_class_unique UNIQUE (class_id, group_id, day, slot_id) DEFERRABLE INITIALLY DEFERRED;
+
+
+-- Subject mappings: one subject can be mapped to many departments and semesters (safe to re-run)
+CREATE TABLE IF NOT EXISTS subject_maps (
+  id         text PRIMARY KEY,
+  subject_id text NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+  dept_id    text REFERENCES departments(id) ON DELETE CASCADE,
+  semester   int  NOT NULL CHECK (semester BETWEEN 1 AND 12)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS subject_maps_unique ON subject_maps (subject_id, COALESCE(dept_id, ''), semester);
+
+-- Older databases kept the department and semester on the subject itself: move them into mappings
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'subjects' AND column_name = 'semester') THEN
+    CREATE TEMP TABLE _keep ON COMMIT DROP AS
+      SELECT s.id AS old_id, k.keep_id FROM subjects s
+      JOIN (SELECT programme_id, code, min(id) AS keep_id FROM subjects GROUP BY programme_id, code) k
+        ON k.programme_id = s.programme_id AND k.code = s.code;
+    INSERT INTO subject_maps (id, subject_id, dept_id, semester)
+      SELECT 'sm_' || s.id, kp.keep_id, s.dept_id, s.semester FROM subjects s JOIN _keep kp ON kp.old_id = s.id
+      ON CONFLICT DO NOTHING;
+    DELETE FROM syllabus_progress p USING _keep kp, syllabus_progress q
+      WHERE p.subject_id = kp.old_id AND kp.old_id <> kp.keep_id
+        AND q.subject_id = kp.keep_id AND q.class_id = p.class_id AND q.fortnight_start = p.fortnight_start;
+    UPDATE syllabus_progress p SET subject_id = kp.keep_id FROM _keep kp WHERE p.subject_id = kp.old_id AND kp.old_id <> kp.keep_id;
+    DELETE FROM subjects s USING _keep kp WHERE s.id = kp.old_id AND kp.old_id <> kp.keep_id;
+    ALTER TABLE subjects DROP COLUMN dept_id;
+    ALTER TABLE subjects DROP COLUMN semester;
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS subjects_code_programme ON subjects (programme_id, code);
